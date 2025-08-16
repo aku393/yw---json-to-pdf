@@ -1,0 +1,6 @@
+aiohttp>=3.9.0
+pyTelegramBotAPI>=4.15.0
+Pillow>=10.0.0
+reportlab>=4.0.4
+pyrogram>=2.0.106
+tgcrypto>=1.2.5
