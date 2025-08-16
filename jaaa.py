@@ -12,6 +12,10 @@ from typing import List, Dict, Any
 import aiohttp
 import telebot
 from telebot.async_telebot import AsyncTeleBot
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 from PIL import Image
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
@@ -757,14 +761,19 @@ def create_pdf_from_images_sync(images_data: List[bytes], video_name: str, secti
     # Add images with ZERO compression and ORIGINAL dimensions preserved
     successful_images = 0
     failed_images = 0
+    last_update_time = 0
 
     for i, img_data in enumerate(images_data):
         try:
-            # More frequent progress updates for better visibility
-            if progress_tracker and (i % 2 == 0 or i == len(images_data) - 1):
+            # Update progress every 4 seconds or on last image to prevent flood wait
+            current_time = time.time()
+            should_update = (current_time - last_update_time >= 4.0) or (i == len(images_data) - 1)
+
+            if progress_tracker and should_update:
                 merge_progress = (i / len(images_data)) * 100
                 progress_tracker.set_stage('merging_pdf', merge_progress)
                 print(f"🔄 Merging progress: {merge_progress:.1f}% ({i+1}/{len(images_data)})")
+                last_update_time = current_time
 
             # Validate image data
             if not img_data or len(img_data) < 100:
@@ -904,6 +913,18 @@ def cleanup_user_temp(temp_dir: str):
         shutil.rmtree(temp_dir, ignore_errors=True)
         print(f"Cleaned up temp files: {temp_dir}")
 
+async def safe_reply(message, text, parse_mode=None):
+    """Safely reply to a message, handling potential errors."""
+    try:
+        await bot.reply_to(message, text, parse_mode=parse_mode)
+    except Exception as e:
+        print(f"Error sending message: {e}")
+        # Fallback to sending a message without reply if reply fails
+        try:
+            await bot.send_message(message.chat.id, text, parse_mode=parse_mode)
+        except Exception as send_e:
+            print(f"Failed to send message even without reply: {send_e}")
+
 @bot.message_handler(commands=['start'])
 async def send_welcome(message):
     welcome_text = """
@@ -920,10 +941,10 @@ Send me a JSON file with image URLs and I'll create a PDF with detailed topic/su
 ```json
 {
   "sectionName": "Section Name",
-  "videoName": "Video Name", 
+  "videoName": "Video Name",
   "data": [
     {
-      "imageURL": "url1", 
+      "imageURL": "url1",
       "orderBY": 1,
       "topicName": "Main Topic",
       "subtopicName": "Subtopic",
@@ -940,7 +961,7 @@ Features:
 • Full speed/ETA tracking for all phases
 • Visible temp files in ./temp_files/
     """
-    await bot.reply_to(message, welcome_text, parse_mode='Markdown')
+    await safe_reply(message, welcome_text, parse_mode='Markdown')
 
 @bot.message_handler(commands=['help'])
 async def send_help(message):
@@ -962,7 +983,7 @@ async def show_temp_location(message):
     else:
         temp_info += "❌ Temp directory not found"
 
-    await bot.reply_to(message, temp_info, parse_mode='Markdown')
+    await safe_reply(message, temp_info, parse_mode='Markdown')
 
 @bot.message_handler(commands=['clean'])
 async def clean_temp_files(message):
@@ -971,9 +992,9 @@ async def clean_temp_files(message):
         if os.path.exists(TEMP_DIR):
             shutil.rmtree(TEMP_DIR, ignore_errors=True)
             ensure_temp_dir()
-        await bot.reply_to(message, "✅ All temporary files have been cleaned!")
+        await safe_reply(message, "✅ All temporary files have been cleaned!")
     except Exception as e:
-        await bot.reply_to(message, f"❌ Error cleaning files: {str(e)}")
+        await safe_reply(message, f"❌ Error cleaning files: {str(e)}")
 
 @bot.message_handler(content_types=['document'])
 async def handle_document(message):
@@ -981,7 +1002,7 @@ async def handle_document(message):
     try:
         # Check if it's a JSON file
         if not message.document.file_name.endswith('.json'):
-            await bot.reply_to(message, "❌ Please send a JSON file!")
+            await safe_reply(message, "❌ Please send a JSON file!")
             return
 
         user_name = message.from_user.first_name or message.from_user.username or "User"
@@ -994,7 +1015,7 @@ async def handle_document(message):
         try:
             json_data = json.loads(downloaded_file.decode('utf-8'))
         except json.JSONDecodeError:
-            await bot.reply_to(message, "❌ Invalid JSON format!")
+            await safe_reply(message, "❌ Invalid JSON format!")
             return
 
         # Extract data
@@ -1009,7 +1030,7 @@ async def handle_document(message):
             data_items = json_data.get('data', [])
 
         if not data_items:
-            await bot.reply_to(message, "❌ No image data found in JSON!")
+            await safe_reply(message, "❌ No image data found in JSON!")
             return
 
         # Get video name from first item or use section name
@@ -1022,7 +1043,7 @@ async def handle_document(message):
         image_urls = [item.get('imageURL') for item in data_items if item.get('imageURL')]
 
         if not image_urls:
-            await bot.reply_to(message, "❌ No valid image URLs found!")
+            await safe_reply(message, "❌ No valid image URLs found!")
             return
 
         # Initialize unified progress tracker
@@ -1193,25 +1214,11 @@ async def handle_document(message):
 
     except Exception as e:
         print(f"Error processing document: {e}")
-        await bot.reply_to(message, f"❌ Error processing document: {str(e)}")
-
-    finally:
-        # Only clean up temp file, keep directory visible
-        try:
-            if user_temp_dir and os.path.exists(user_temp_dir):
-                # Just remove PDF file, keep directory for visibility
-                pdf_files = [f for f in os.listdir(user_temp_dir) if f.endswith('.pdf')]
-                for pdf_file in pdf_files:
-                    pdf_path = os.path.join(user_temp_dir, pdf_file)
-                    if os.path.exists(pdf_path):
-                        os.remove(pdf_path)
-                        print(f"Cleaned up PDF: {pdf_path}")
-        except Exception as e:
-            print(f"Error cleaning up: {e}")
+        await safe_reply(message, f"❌ Error processing document: {str(e)}")
 
 @bot.message_handler(func=lambda message: True)
 async def handle_text(message):
-    await bot.reply_to(message, "Please send a JSON file with image URLs. Use /help for more information.")
+    await safe_reply(message, "Please send a JSON file with image URLs. Use /help for more information.")
 
 async def main():
     print("🤖 Bot starting...")
