@@ -12,10 +12,6 @@ from typing import List, Dict, Any
 import aiohttp
 import telebot
 from telebot.async_telebot import AsyncTeleBot
-from dotenv import load_dotenv
-
-# Load environment variables from .env file
-load_dotenv()
 from PIL import Image
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
@@ -28,9 +24,9 @@ from pyrogram import Client
 from pyrogram.types import InputMediaDocument
 
 # Configuration
-BOT_TOKEN = os.getenv('BOT_TOKEN', 'YOUR_BOT_TOKEN')
-API_ID = os.getenv('API_ID', 'YOUR_API_ID')
-API_HASH = os.getenv('API_HASH', 'YOUR_API_HASH')
+BOT_TOKEN = '7585091660:AAFzAniwfIITE-1Ny7cA9OnREjny6KZIUPE'
+API_ID = '27039491'
+API_HASH = '92263c3738664146fc06e169f2e621e9'
 
 # Global temp directory variable - make it visible
 TEMP_DIR = "temp_files"
