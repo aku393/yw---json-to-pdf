@@ -77,6 +77,14 @@ class UnifiedProgressTracker:
         self.stage_progress = 0.0  # 0-100 within current stage
         self.downloaded_images = 0
         self.upload_progress = 0.0
+        # Upload specific tracking
+        self.last_upload_bytes = 0
+        self.last_upload_time = time.time()
+        
+        # Initialize speed tracking properly
+        self.last_update_time = time.time()
+        self.last_bytes = 0
+
 
         # Speed and transfer tracking for all stages
         self.stage_start_time = time.time()
@@ -142,6 +150,8 @@ class UnifiedProgressTracker:
                 self.speed_history = []
                 self.last_update_time = time.time()
                 self.last_bytes = 0
+                self.last_upload_bytes = 0 # Reset upload specific tracking
+                self.last_upload_time = time.time() # Reset upload specific tracking
             elif stage == 'merging_pdf':
                 # Reset for merge tracking
                 self.last_update_time = time.time()
@@ -199,6 +209,8 @@ class UnifiedProgressTracker:
             self.total_bytes = total_bytes
         if current_bytes > 0:
             self.bytes_transferred = current_bytes
+            # Update speed tracking
+            self.update_bytes_transferred(current_bytes)
 
     def set_total_bytes(self, total_bytes: int):
         """Set total bytes for current operation"""
@@ -210,9 +222,9 @@ class UnifiedProgressTracker:
         self.bytes_transferred = bytes_transferred
 
         # Calculate speed (bytes per second)
-        time_diff = current_time - self.last_update_time
+        time_diff = current_time - self.last_upload_time
         if time_diff > 0:
-            bytes_diff = bytes_transferred - self.last_bytes
+            bytes_diff = bytes_transferred - self.last_upload_bytes
             current_speed = bytes_diff / time_diff
 
             # Add to speed history for smoothing (keep last 10 measurements)
@@ -220,8 +232,8 @@ class UnifiedProgressTracker:
             if len(self.speed_history) > 10:
                 self.speed_history.pop(0)
 
-        self.last_update_time = current_time
-        self.last_bytes = bytes_transferred
+        self.last_upload_time = current_time
+        self.last_upload_bytes = bytes_transferred
 
     def get_progress_message(self) -> str:
         """Get unified progress message with speed and ETA"""
@@ -253,7 +265,9 @@ class UnifiedProgressTracker:
                        f"⌛ {self._format_time(int(eta_seconds))}"
 
         elif self.current_stage == 'merging_pdf':
-            stage_detail = "📄 Merging PDF with original quality"
+            # Calculate current image being processed
+            current_image = int((self.stage_progress / 100) * self.total_images)
+            stage_detail = f"📄 Merging PDF with original quality [{current_image}/{self.total_images}]"
             eta_seconds = self.get_eta_seconds()
             speed_info = f"\n⏱️ {self._format_time(int(time.time() - self.start_time))} | " \
                        f"⌛ {self._format_time(int(eta_seconds))}"
@@ -652,7 +666,7 @@ def create_pdf_from_images_sync(images_data: List[bytes], video_name: str, secti
             for topic_name, subtopics in sorted_topics.items():
                 # Check if we need a new page
                 if y_position < 150:
-                    # Add custom footer
+                    # Add page footer
                     c.setFont("Helvetica", 12)
                     c.drawCentredString(page_width/2, 30, "Made with love by YourWish♥️")
                     c.showPage()
@@ -1139,9 +1153,9 @@ async def handle_document(message):
             # Try telebot first for smaller files (< 50MB)
             if file_size < 50 * 1024 * 1024:
                 # Simulate upload progress for telebot with byte tracking
-                for i, p in enumerate([10, 25, 45, 65, 80, 90, 95, 98, 100]):
+                progress_steps = [10, 25, 45, 65, 80, 90, 95, 98, 100]
+                for i, p in enumerate(progress_steps):
                     current_bytes = int((p / 100) * file_size)
-                    progress.update_bytes_transferred(current_bytes)
                     progress.update_upload_progress(p, current_bytes, file_size)
                     await bot.edit_message_text(progress.get_progress_message(), message.chat.id, progress_msg.message_id)
                     await asyncio.sleep(0.4)
@@ -1160,16 +1174,17 @@ async def handle_document(message):
 
                 def progress_callback(current, total):
                     percent = (current / total) * 100
-                    progress.update_bytes_transferred(current)
                     progress.update_upload_progress(percent, current, total)
-                    try:
-                        asyncio.create_task(bot.edit_message_text(
-                            progress.get_progress_message(),
-                            message.chat.id,
-                            progress_msg.message_id
-                        ))
-                    except:
-                        pass
+                    # Update progress message every 5% to avoid rate limiting
+                    if int(percent) % 5 == 0 or percent >= 99:
+                        try:
+                            asyncio.create_task(bot.edit_message_text(
+                                progress.get_progress_message(),
+                                message.chat.id,
+                                progress_msg.message_id
+                            ))
+                        except:
+                            pass
 
                 await app.send_document(
                     message.chat.id,
